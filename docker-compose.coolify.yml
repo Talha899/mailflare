@@ -8,7 +8,7 @@
 # Paste `.env` into Coolify Environment Variables. Do not set DATA_DIR there —
 # the image already uses /mailflare-data (same path as the shared volume).
 # Expose host TCP 25 (inbound), 587 (SMTP AUTH submission), 143 (IMAP) on `mailflare`.
-# Optional TLS: set SMTP_TLS_KEY/CERT and expose 465/993 with SMTP_SUBMISSION_TLS_PORT / IMAPS_PORT.
+# Optional TLS for mail apps: see the commented /certs volume below.
 #
 # Outbound: `postfix` accepts submit from the compose network only.
 #   SMTP_URL=smtp://postfix:587
