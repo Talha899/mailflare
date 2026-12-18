@@ -29,6 +29,11 @@ services:
     volumes:
       - mailflare-data:/mailflare-data
       - postfix-dkim:/etc/opendkim/keys:ro
+      # TLS certificate for the mail host (SMTP 25/587/465, IMAP 143/993). Put
+      # fullchain.pem and privkey.pem in this host folder (e.g. a certbot copy), set
+      # SMTP_TLS_CERT=/certs/fullchain.pem and SMTP_TLS_KEY=/certs/privkey.pem, and
+      # restart after each renewal (certificates are read at startup).
+      # - /etc/mailflare/certs:/certs:ro
     depends_on:
       - postfix
     environment:
