@@ -68,11 +68,20 @@ export default {
 				return;
 			}
 
+			let forwardFailed = false;
 			if (decision?.action === "forward" && decision.forwardTo) {
 				const forwarded = await forwardMessage(message, decision.forwardTo);
 				// A forward rule drops the message unless it was explicitly asked to keep a copy.
-				// If the forward itself failed we still store it, so mail is never silently lost.
 				if (forwarded && !decision.keepCopy) return;
+				if (!forwarded) {
+					// Never lose mail silently: keep it in the rule's mailbox, or bounce it
+					// back to the sender when the rule has nowhere to keep it.
+					if (!decision.mailbox) {
+						message.setReject("Message could not be forwarded");
+						return;
+					}
+					forwardFailed = true;
+				}
 			}
 
 			if (message.headers.get(MAILFLARE_FORWARDED_HEADER) !== "1") {
@@ -86,6 +95,7 @@ export default {
 				to: message.to,
 				rawR2Key,
 				headers: Object.fromEntries(message.headers),
+				...(forwardFailed ? { forwardFailed: true } : {}),
 			};
 			await env.INBOUND_QUEUE.send(payload);
 		} catch (err) {

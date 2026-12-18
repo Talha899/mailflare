@@ -26,9 +26,11 @@ export async function fetchCachedMessageDetail(messageId: string, force = false)
 	if (!force && detailCache.has(messageId)) return detailCache.get(messageId) ?? {};
 	if (!force && detailRequests.has(messageId)) return detailRequests.get(messageId) ?? {};
 	const request = authFetch(`/api/messages/${messageId}`)
-		.then((response) => response.json() as Promise<CachedMessageDetail>)
-		.then((data) => {
-			detailCache.set(messageId, data);
+		.then(async (response) => ({ ok: response.ok, data: (await response.json().catch(() => ({}))) as CachedMessageDetail }))
+		.then(({ ok, data }) => {
+			// Only a successful answer is cached; an error (expired session, server
+			// hiccup) must not stick to this message until the next full reload.
+			if (ok) detailCache.set(messageId, data);
 			return data;
 		})
 		.finally(() => detailRequests.delete(messageId));

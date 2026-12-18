@@ -9,8 +9,6 @@ export async function callPaymugLicenseApi(
 ): Promise<PaymugLicenseResponse> {
 	let response: Response;
 
-	console.log(input);
-	
 	try {
 		response = await fetch(`${PAYMUG_BASE_URL}/api/v1/licenses/${action}`, {
 			method: "POST",
@@ -22,9 +20,7 @@ export async function callPaymugLicenseApi(
 		throw new Error("Unable to reach Paymug. Try again later.");
 	}
 
-	const rs = await response.json()
-	console.log('response', rs);
-
+	// Never log the request or response: both carry the license key, of which only a hash is stored.
 	if (!response.ok) {
 		if (response.status === 409) {
 			throw new Error("This license is active on another installation. Deactivate it there before retrying.");
@@ -39,7 +35,7 @@ export async function callPaymugLicenseApi(
 	}
 
 	try {
-		return parsePaymugLicenseResponse(rs);
+		return parsePaymugLicenseResponse(await response.json());
 	} catch {
 		throw new Error("Paymug returned an invalid license response");
 	}

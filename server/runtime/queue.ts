@@ -12,10 +12,17 @@ type Pending = { body: unknown; attempts: number };
 export class InProcessQueue {
 	private consumer: QueueConsumer | null = null;
 	private readonly maxRetries: number;
+	private readonly concurrency: number;
 	private readonly timers = new Set<ReturnType<typeof setTimeout>>();
+	/** Jobs whose delay has passed, waiting for a free slot. */
+	private readonly ready: Pending[] = [];
+	private running = 0;
 
-	constructor(readonly name: string, options?: { maxRetries?: number }) {
+	constructor(readonly name: string, options?: { maxRetries?: number; concurrency?: number }) {
 		this.maxRetries = options?.maxRetries ?? 3;
+		// A bounded number of jobs at once: one large message to many recipients
+		// (easy with a catch-all) must not parse dozens of copies in parallel.
+		this.concurrency = Math.max(1, options?.concurrency ?? Number(process.env.QUEUE_CONCURRENCY ?? 4));
 	}
 
 	setConsumer(consumer: QueueConsumer) {
@@ -31,15 +38,27 @@ export class InProcessQueue {
 	}
 
 	async metrics() {
-		return { backlogCount: this.timers.size };
+		return { backlogCount: this.timers.size + this.ready.length + this.running };
 	}
 
 	private schedule(pending: Pending, delayMs: number) {
 		const timer = setTimeout(() => {
 			this.timers.delete(timer);
-			void this.deliver(pending);
+			this.ready.push(pending);
+			this.pump();
 		}, delayMs);
 		this.timers.add(timer);
+	}
+
+	private pump() {
+		while (this.running < this.concurrency && this.ready.length) {
+			const pending = this.ready.shift()!;
+			this.running += 1;
+			void this.deliver(pending).finally(() => {
+				this.running -= 1;
+				this.pump();
+			});
+		}
 	}
 
 	private async deliver(pending: Pending) {
@@ -59,6 +78,7 @@ export class InProcessQueue {
 	stop() {
 		for (const timer of this.timers) clearTimeout(timer);
 		this.timers.clear();
+		this.ready.length = 0;
 	}
 }
 

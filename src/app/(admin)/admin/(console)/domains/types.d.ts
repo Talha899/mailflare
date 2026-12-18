@@ -79,7 +79,7 @@ export type DomainItemCardProps = {
 	dnsLoading?: boolean;
 	dnsError?: string | null;
 	expanded?: boolean;
-	remove: { mutate: (id: string) => void; isPending: boolean };
+	remove: { mutate: (id: string, options?: { onError?: (error: unknown) => void }) => void; isPending: boolean };
 	onToggleDns: (id: string) => void;
 	onSetup?: (record: DnsAuthRecord) => void;
 	onVerify?: (id: string) => void;

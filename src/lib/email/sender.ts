@@ -52,6 +52,17 @@ export async function getAuthorizedSenderAddress(
 		throw new Error("Sender address does not match the selected mailbox");
 	}
 	const senderAddress = requestedAddress.toLowerCase();
+	// Never send as a domain whose ownership is unproven (SaaS mode adds domains as
+	// pending until their TXT record verifies). Mail may only leave from active domains.
+	const senderHostname = senderAddress.split("@")[1] ?? "";
+	const [senderDomain] = await db
+		.select({ status: domains.status })
+		.from(domains)
+		.where(eq(domains.hostname, senderHostname))
+		.limit(1);
+	if (!senderDomain || senderDomain.status !== "active") {
+		throw new Error(`${senderHostname} is not verified yet, so mail cannot be sent from it`);
+	}
 	// The primary mailbox sends under the account name; every other mailbox
 	// sends under its own.
 	const senderName = resolveMailboxDisplayName(mailbox, mailbox.ownerEmail, mailbox.ownerName);

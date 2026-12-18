@@ -50,6 +50,23 @@ services:
       SMTP_INBOUND_PORT: ${SMTP_INBOUND_PORT:-25}
       SMTP_URL: ${SMTP_URL:-smtp://postfix:587}
       SMTP_TLS_REJECT_UNAUTHORIZED: ${SMTP_TLS_REJECT_UNAUTHORIZED:-false}
+      # Coolify's Traefik is one proxy hop: the client IP is the last X-Forwarded-For entry.
+      # Without this every request looks like it comes from Traefik, so the login rate limit
+      # becomes one bucket shared by every user. Set TRUSTED_CLIENT_IP_HEADER=cf-connecting-ip
+      # instead only when the origin is reachable through Cloudflare alone.
+      TRUST_PROXY_HOPS: ${TRUST_PROXY_HOPS:-1}
+      TRUSTED_CLIENT_IP_HEADER: ${TRUSTED_CLIENT_IP_HEADER:-}
+      # Certificates for STARTTLS on 25/587/143 and for implicit TLS on 465/993. Without them,
+      # sign-in on 587 and 143 is refused unless TLS is terminated in front of those ports
+      # (then set the matching *_ALLOW_INSECURE_AUTH=true).
+      SMTP_TLS_KEY: ${SMTP_TLS_KEY:-}
+      SMTP_TLS_CERT: ${SMTP_TLS_CERT:-}
+      SMTP_SUBMISSION_TLS_PORT: ${SMTP_SUBMISSION_TLS_PORT:-0}
+      IMAPS_PORT: ${IMAPS_PORT:-0}
+      SMTP_SUBMISSION_ALLOW_INSECURE_AUTH: ${SMTP_SUBMISSION_ALLOW_INSECURE_AUTH:-false}
+      IMAP_ALLOW_INSECURE_AUTH: ${IMAP_ALLOW_INSECURE_AUTH:-false}
+      SMTP_MAX_SIZE: ${SMTP_MAX_SIZE:-37748736}
+      QUEUE_CONCURRENCY: ${QUEUE_CONCURRENCY:-4}
     expose:
       - "3000"
     networks:

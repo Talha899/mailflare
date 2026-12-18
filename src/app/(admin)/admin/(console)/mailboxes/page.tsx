@@ -18,6 +18,7 @@ import { SectionRowSkeleton } from "@/components/page-skeletons";
 import { clearMailboxesCache } from "@/components/mailbox-provider-utils";
 import { ProgressiveAvatarImage } from "@/components/progressive-avatar-image";
 import { CreateMailboxWizard } from "@/components/admin/create-mailbox-wizard";
+import { ProxyLoginButton } from "@/components/admin/proxy-login-button";
 import { authFetch } from "@/lib/auth/client";
 import type { Domain, MailboxesResponse } from "./types";
 import { getMailboxAddress, getMailboxName } from "./utils";
@@ -28,7 +29,8 @@ export default function MailboxesPage() {
 	const [autoOpenedCreate, setAutoOpenedCreate] = useState(false);
 
 	const domains = useQuery({
-		queryKey: ["domains"],
+		// Not ["domains"]: the Domains page caches the ?includeDns=true response under that key.
+		queryKey: ["domains", "list"],
 		queryFn: async () => {
 			const res = await authFetch("/api/domains");
 			return (await res.json()) as { domains: Domain[] };
@@ -104,10 +106,10 @@ export default function MailboxesPage() {
 							hostname: mailbox.hostname ?? domainMap.get(mailbox.domainId) ?? "?",
 						};
 						return (
-							<ListRow key={mailbox.id} asChild>
+							<ListRow key={mailbox.id} className="group gap-2 p-0 pr-4 transition-colors hover:bg-[var(--muted)]">
 								<Link
 									href={`/admin/mailboxes/${mailbox.id}`}
-									className="group px-5 py-4 transition-colors hover:bg-[var(--muted)]"
+									className="flex min-w-0 flex-1 items-center gap-4 px-5 py-4"
 								>
 									<span className="relative flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-full bg-[var(--muted)] text-sm font-semibold text-[var(--compose)]">
 										{getMailboxName(mailboxWithHostname).trim().charAt(0).toUpperCase() || "?"}
@@ -136,6 +138,12 @@ export default function MailboxesPage() {
 										</span>
 									</span>
 								</Link>
+								<ProxyLoginButton
+									mailboxId={mailbox.id}
+									address={getMailboxAddress(mailboxWithHostname)}
+									compact
+									variant="ghost"
+								/>
 							</ListRow>
 						);
 					})}

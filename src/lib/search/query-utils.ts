@@ -113,7 +113,13 @@ function ftsTerm(term: string, phrase: boolean): string {
  * column; free text is ANDed across the whole row. Returns null when there is
  * nothing to match, so callers skip the index entirely.
  */
-export function buildFtsMatch(parsed: ParsedSearchQuery): string | null {
+/**
+ * The FTS5 side of a search: `match` rows must match, `exclude` rows must not.
+ * A search of exclusions only (e.g. "-newsletter") has no positive term, and
+ * FTS5 has no unary NOT or match-everything term ("" * matches no rows), so
+ * those come back as `exclude` for a NOT IN filter instead.
+ */
+export function buildFtsQuery(parsed: ParsedSearchQuery): { match: string | null; exclude: string | null } {
 	const parts: string[] = [];
 
 	for (const token of tokenizeSearchText(parsed.text)) {
@@ -133,11 +139,16 @@ export function buildFtsMatch(parsed: ParsedSearchQuery): string | null {
 	column("from_addr", parsed.from);
 	column("{to_addr cc_addr}", parsed.to);
 
-	if (parts.length === 0) return null;
-	// FTS5 has no unary NOT: "a NOT b" is binary. A leading negation is turned
-	// into "match anything" minus the term.
+	if (parts.length === 0) return { match: null, exclude: null };
 	const positives = parts.filter((part) => !part.startsWith("NOT "));
 	const negatives = parts.filter((part) => part.startsWith("NOT ")).map((part) => part.slice(4));
-	const base = positives.length > 0 ? positives.join(" AND ") : `${ftsString("")}*`;
-	return negatives.length > 0 ? `(${base}) NOT (${negatives.join(" OR ")})` : base;
+	const excluded = negatives.length > 0 ? negatives.join(" OR ") : null;
+	if (positives.length === 0) return { match: null, exclude: excluded };
+	const base = positives.join(" AND ");
+	return { match: excluded ? `(${base}) NOT (${excluded})` : base, exclude: null };
+}
+
+/** The FTS5 MATCH expression rows must satisfy, or null (see buildFtsQuery for exclusions). */
+export function buildFtsMatch(parsed: ParsedSearchQuery): string | null {
+	return buildFtsQuery(parsed).match;
 }

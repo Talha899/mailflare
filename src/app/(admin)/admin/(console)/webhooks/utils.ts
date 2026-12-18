@@ -7,6 +7,7 @@ import type {
 	WebhookDelivery,
 	WebhookEvent,
 } from "./types";
+import { getApiErrorMessage } from "@/lib/http/api-error-utils";
 
 export const WEBHOOK_EVENTS: { value: WebhookEvent; label: string; hint: string }[] = [
 	{ value: "message.inbound", label: "Inbound message", hint: "A message was received and stored" },
@@ -25,7 +26,7 @@ export const DELIVERY_STATUS_LABELS = {
 async function readJson<T>(res: Response): Promise<T> {
 	const json = (await res.json()) as T & { error?: unknown };
 	if (!res.ok) {
-		throw new Error(typeof json.error === "string" ? json.error : "Request failed");
+		throw new Error(getApiErrorMessage(json.error, "Request failed"));
 	}
 	return json;
 }

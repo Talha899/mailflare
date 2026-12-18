@@ -1,5 +1,7 @@
 import { Fragment } from "react";
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
+import toast from "react-hot-toast";
+import { useConfirm } from "@/components/ui/confirm-dialog";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { ListRow } from "@/components/ui/list";
@@ -38,6 +40,22 @@ export default function DomainItemCard({
   setupMessage,
 }: DomainItemCardProps) {
   const auth = dns?.auth;
+  const confirm = useConfirm();
+
+  // Removing a domain cascades to every mailbox on it (and their aliases, folders and shares).
+  const confirmRemove = async () => {
+    const confirmed = await confirm({
+      title: `Remove ${item.hostname}?`,
+      description:
+        "Every mailbox on this domain is deleted with it, along with their aliases, folders and sharing. New mail to these addresses will no longer be delivered. This cannot be undone.",
+      confirmLabel: "Remove domain",
+      confirmText: item.hostname,
+    });
+    if (!confirmed) return;
+    remove.mutate(item.id, {
+      onError: (error) => toast.error(error instanceof Error ? error.message : "Failed to remove domain"),
+    });
+  };
 
   return (
     <ListRow className="group relative flex-col items-stretch gap-3">
@@ -135,7 +153,8 @@ export default function DomainItemCard({
           <DomainDnsSkeleton />
         ) : null)}
 
-      <DropdownMenu.Root>
+      {/* Non-modal: the menu opens a confirm dialog, and a modal menu closing under it can leave the page unclickable. */}
+      <DropdownMenu.Root modal={false}>
         <DropdownMenu.Trigger asChild>
           <Button
             variant="ghost"
@@ -155,7 +174,7 @@ export default function DomainItemCard({
           >
             <DropdownMenu.Item
               disabled={remove.isPending}
-              onSelect={() => remove.mutate(item.id)}
+              onSelect={() => void confirmRemove()}
               className="flex cursor-pointer items-center gap-2 rounded-md px-3 py-2 text-[var(--destructive)] outline-none hover:bg-[var(--destructive)]/10 focus:bg-[var(--destructive)]/10 data-[disabled]:pointer-events-none data-[disabled]:opacity-50"
             >
               <Trash2 className="h-4 w-4" />

@@ -15,6 +15,7 @@ import { syncPersonalIdentity } from "@/lib/profile/sync";
 import { updateMailboxSchema } from "@/lib/validators";
 import type { MailboxRouteParams } from "./types";
 import { getMailboxUpdateValues, selectMailboxForUser } from "./utils";
+import { isOwnedByOtherAdmin } from "@/lib/mailboxes/owner-guard";
 
 export async function GET(request: Request, { params }: MailboxRouteParams) {
 	const { id } = await params;
@@ -68,6 +69,9 @@ export async function PATCH(request: Request, { params }: MailboxRouteParams) {
 
 	if (!existing || (!access?.canManage && !orgMailbox)) {
 		return NextResponse.json({ error: "Mailbox not found" }, { status: 404 });
+	}
+	if (!access?.canManage && (await isOwnedByOtherAdmin(db, user, existing.userId))) {
+		return NextResponse.json({ error: "Only the primary admin can change another admin's mailbox" }, { status: 403 });
 	}
 
 	const updateValues = getMailboxUpdateValues(parsed.data);
@@ -134,6 +138,9 @@ export async function DELETE(request: Request, { params }: MailboxRouteParams) {
 	let allowed = mailbox.userId === user.id && user.canManageMailboxes;
 	if (!allowed && canAdministerOrganizationMailboxes(user)) {
 		allowed = !!(await getOrganizationMailbox(db, user.organizationId, mailbox.id));
+		if (allowed && (await isOwnedByOtherAdmin(db, user, mailbox.userId))) {
+			return NextResponse.json({ error: "Only the primary admin can delete another admin's mailbox" }, { status: 403 });
+		}
 	}
 	if (!allowed) return NextResponse.json({ error: "Forbidden" }, { status: 403 });
 

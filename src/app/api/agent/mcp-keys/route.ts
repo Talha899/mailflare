@@ -1,4 +1,5 @@
 import { and, eq, inArray } from "drizzle-orm";
+import { rejectProxySession } from "@/lib/auth/session-scope";
 import { z } from "zod";
 import { getDb } from "@/db";
 import { agentSendApprovals, apiKeys, mcpKeyMailboxes } from "@/db/schema";
@@ -28,6 +29,8 @@ export async function POST(request: Request) {
 	const env = getEnv();
 	const user = await getCurrentUser(env, request);
 	if (!user) return Response.json({ error: "Unauthorized" }, { status: 401 });
+	const proxyRejection = rejectProxySession(user);
+	if (proxyRejection) return proxyRejection;
 	if (!hasValidSessionMutationOrigin(request)) return Response.json({ error: "Invalid origin" }, { status: 403 });
 	const parsed = createSchema.safeParse(await request.json().catch(() => null));
 	if (!parsed.success) return Response.json({ error: "Invalid key request" }, { status: 400 });
@@ -46,6 +49,8 @@ export async function DELETE(request: Request) {
 	const env = getEnv();
 	const user = await getCurrentUser(env, request);
 	if (!user) return Response.json({ error: "Unauthorized" }, { status: 401 });
+	const proxyRejection = rejectProxySession(user);
+	if (proxyRejection) return proxyRejection;
 	if (!hasValidSessionMutationOrigin(request)) return Response.json({ error: "Invalid origin" }, { status: 403 });
 	const id = new URL(request.url).searchParams.get("id");
 	if (!id) return Response.json({ error: "Key required" }, { status: 400 });

@@ -15,7 +15,8 @@ export default async function AdminConsoleLayout({ children }: { children: React
 	const env = getEnv();
 	const cookieStore = await cookies();
 	const user = await getUserFromSession(env, cookieStore.get(SESSION_COOKIE)?.value);
-	// Anything short of an admin-portal session sees the admin sign-in form instead.
+	// Anything short of an admin-portal session sees the admin sign-in form instead
+	// (which offers "Return to admin console" to a proxy-login session).
 	if (!user || user.disabled || user.role !== "admin") redirect("/admin/login");
 	return <>{children}</>;
 }

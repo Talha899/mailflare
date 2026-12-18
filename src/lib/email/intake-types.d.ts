@@ -9,8 +9,11 @@ export type IntakeInput = {
 };
 
 export type IntakeActions = {
-	/** Refuse the message at the edge; the SMTP listener answers 550, the relay tells the Worker to setReject. */
-	reject?: (reason: string) => Promise<void> | void;
+	/**
+	 * Refuse the message at the edge; the SMTP listener answers 550 (451 when
+	 * `temporary` and nothing was stored), the relay tells the Worker to setReject.
+	 */
+	reject?: (reason: string, options?: { temporary?: boolean }) => Promise<void> | void;
 	/**
 	 * Relay to another address. `raw` replaces the original MIME (a copy sent as
 	 * the mailbox). `envelopeFrom` is the MAIL FROM the outbound relay will accept.

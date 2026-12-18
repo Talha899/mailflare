@@ -1,4 +1,7 @@
+import { eq } from "drizzle-orm";
 import { NextResponse } from "next/server";
+import { getDb } from "@/db";
+import { domains, mailboxes } from "@/db/schema";
 import { getCurrentUser } from "@/lib/auth/cookies";
 import { canManageApplicationUpdate, isInstanceOwner } from "@/lib/auth/admin";
 import { getEnv } from "@/lib/cloudflare";
@@ -24,6 +27,19 @@ export async function GET(request: Request) {
 	} catch {
 		// Authentication remains valid when optional mailbox/setup metadata is unavailable.
 	}
+	let proxiedBy: { id: string; name: string; email: string; mailboxAddress: string | null } | null = null;
+	if (user.proxiedBy) {
+		proxiedBy = { ...user.proxiedBy, mailboxAddress: null };
+		if (user.sessionMailboxId) {
+			const [mailbox] = await getDb(env)
+				.select({ localPart: mailboxes.localPart, hostname: domains.hostname })
+				.from(mailboxes)
+				.innerJoin(domains, eq(mailboxes.domainId, domains.id))
+				.where(eq(mailboxes.id, user.sessionMailboxId))
+				.limit(1);
+			if (mailbox) proxiedBy.mailboxAddress = `${mailbox.localPart}@${mailbox.hostname}`;
+		}
+	}
 	return NextResponse.json({
 		user: {
 			id: user.id,
@@ -40,6 +56,8 @@ export async function GET(request: Request) {
 			isInstanceOwner: isInstanceOwner(env, user),
 			canManageApplicationUpdate: canManageApplicationUpdate(env, user),
 			sessionScope: user.sessionScope,
+			/** Set when an administrator opened this mailbox with proxy login. */
+			proxiedBy,
 			canManageMailboxes: user.canManageMailboxes,
 			canManageDomains: user.canManageDomains,
 			canManageUsers: user.canManageUsers,

@@ -3,7 +3,8 @@ services:
     image: mongo:7
     restart: unless-stopped
     ports:
-      - "27017:27017"
+      # Loopback only: Docker bypasses host firewalls, and this Mongo has no authentication.
+      - "127.0.0.1:27017:27017"
     volumes:
       - mailflare-mongo:/data/db
     healthcheck:

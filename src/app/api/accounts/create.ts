@@ -22,10 +22,15 @@ export async function createAccountResponse(env: CloudflareEnv, adminUserId: str
 	const ownedDomains = await db.select().from(domains).where(eq(domains.organizationId, organizationId));
 	const byId = new Map(ownedDomains.map((domain) => [domain.id, domain]));
 	const seen = new Set<string>();
-	for (const [index, address] of requested.entries()) {
+	for (const address of requested) {
 		const domain = byId.get(address.domainId);
-		if (!domain || (index > 0 && domain.status !== "active")) {
-			return NextResponse.json({ error: "Choose an active alias domain owned by this organization" }, { status: 400 });
+		if (!domain) {
+			return NextResponse.json({ error: "Choose a domain owned by this organization" }, { status: 400 });
+		}
+		// An unverified (pending) domain must not get mailboxes: in SaaS mode anyone can
+		// add any hostname, and a mailbox on it could send mail as that domain.
+		if (domain.status !== "active") {
+			return NextResponse.json({ error: `Verify ${domain.hostname} before creating addresses on it` }, { status: 400 });
 		}
 		const localPart = normalizeRecipientLocalPart(address.localPart);
 		if (!localPart) return NextResponse.json({ error: "Enter a valid address username" }, { status: 400 });

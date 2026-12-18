@@ -36,7 +36,12 @@ export async function replayUnprocessedInbound(env: CloudflareEnv): Promise<numb
 			console.warn(`Inbound replay skipped ${key}: missing recipient metadata`);
 			continue;
 		}
-		const payload: InboundQueueMessage = { from: envelope.from, to: envelope.to, rawR2Key: key };
+		const payload: InboundQueueMessage = {
+			from: envelope.from,
+			to: envelope.to,
+			rawR2Key: key,
+			...(envelope.forwardFailed ? { forwardFailed: true } : {}),
+		};
 		await env.INBOUND_QUEUE.send(payload);
 		queued += 1;
 		console.log(`Inbound replay queued ${key} for ${envelope.to}`);
@@ -75,11 +80,11 @@ async function loadProcessedKeys(env: CloudflareEnv, keys: string[]): Promise<Se
 	return processed;
 }
 
-async function readEnvelope(env: CloudflareEnv, key: string): Promise<{ from: string; to: string } | null> {
+async function readEnvelope(env: CloudflareEnv, key: string): Promise<{ from: string; to: string; forwardFailed?: boolean } | null> {
 	const head = await env.BUCKET.head(key);
 	const fromMeta = head?.customMetadata?.from ?? "";
 	const toMeta = head?.customMetadata?.to ?? "";
-	if (toMeta) return { from: fromMeta, to: toMeta };
+	if (toMeta) return { from: fromMeta, to: toMeta, forwardFailed: head?.customMetadata?.forwardFailed === "1" };
 
 	const object = await env.BUCKET.get(key);
 	if (!object) return null;

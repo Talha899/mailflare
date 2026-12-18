@@ -20,6 +20,12 @@ import { parseChangePasswordRequest } from "./utils";
 export async function PATCH(request: Request) {
 	const env = getEnv();
 	const user = await requireUser(env, request);
+	if (user.proxiedBy) {
+		return NextResponse.json(
+			{ error: "You opened this mailbox with proxy login. Reset its password from the admin console instead." },
+			{ status: 403 },
+		);
+	}
 	let parsed: ChangePasswordInput;
 
 	try {

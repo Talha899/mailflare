@@ -107,7 +107,10 @@ export default function DomainsPage() {
   const remove = useMutation({
     mutationFn: async (id: string) => {
       const res = await authFetch(`/api/domains/${id}`, { method: "DELETE" });
-      if (!res.ok) throw new Error("Failed to remove");
+      if (!res.ok) {
+        const json = (await res.json().catch(() => ({}))) as { error?: unknown };
+        throw new Error(typeof json.error === "string" ? json.error : "Failed to remove domain");
+      }
     },
     onSuccess: () => qc.invalidateQueries({ queryKey: ["domains"] }),
   });

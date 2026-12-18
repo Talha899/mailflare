@@ -21,3 +21,17 @@ export async function authorizeCalendarRequest(env: CloudflareEnv, request: Requ
 export function calendarKeyCanSendInvitations(key: ApiAuthResult | null, mailboxId: string | null | undefined): boolean {
 	return !key || !!mailboxId && hasScope(key.scopes, "send") && (key.mailboxIds === null || key.mailboxIds.includes(mailboxId));
 }
+
+/**
+ * A webmail session is pinned to one mailbox (sessionMailboxId). Its calendar
+ * may hold that mailbox's events and the account's mailbox-less ones, and may
+ * send invitations only from that mailbox. API keys carry no pin.
+ */
+export function calendarSessionMailboxId(user: unknown): string | null {
+	return (user as { sessionMailboxId?: string | null } | null)?.sessionMailboxId ?? null;
+}
+
+export function calendarMailboxAllowed(user: unknown, mailboxId: string | null | undefined): boolean {
+	const pinned = calendarSessionMailboxId(user);
+	return !pinned || !mailboxId || mailboxId === pinned;
+}

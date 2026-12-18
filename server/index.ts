@@ -19,6 +19,14 @@ import { startScheduler } from "./runtime/scheduler";
 import { startSmtpListener } from "./runtime/smtp";
 import { replayUnprocessedInbound } from "./runtime/inbound-replay";
 import { applyTrustedClientIp, isSameHostWebSocketOrigin } from "./runtime/client-ip";
+import { isCrossSiteSessionMutation } from "./runtime/csrf";
+import { recoverPendingOutbound } from "./runtime/outbound-recovery";
+
+// One failed promise must not take down HTTP, SMTP and IMAP together (Node
+// exits on an unhandled rejection by default). Log it and keep serving.
+process.on("unhandledRejection", (reason) => {
+	console.error("Unhandled promise rejection", reason);
+});
 
 /**
  * The self-hosted entrypoint: one Node process serving the Next app, the
@@ -66,9 +74,12 @@ async function main() {
 		if (typeof body === "object" && body !== null && (body as { kind?: unknown }).kind === "agent.draft" && typeof (body as { jobId?: unknown }).jobId === "string") await processAgentDraftJob(env, (body as { jobId: string }).jobId);
 	});
 	try {
-		await replayUnprocessedInbound(env);
+		const recovered = await recoverPendingOutbound(env);
+		if (recovered.sends || recovered.webhooks || recovered.expired) {
+			console.log(`Recovered ${recovered.sends} scheduled send(s) and ${recovered.webhooks} webhook retr(ies); ${recovered.expired} overdue scheduled send(s) marked failed`);
+		}
 	} catch (error) {
-		console.warn("Inbound replay failed", error);
+		console.warn("Outbound recovery failed", error);
 	}
 
 	const app = next({ dev, dir: process.cwd(), hostname: host, port });
@@ -77,6 +88,11 @@ async function main() {
 
 	const server = createServer((request, response) => {
 		applyTrustedClientIp(request);
+		if (isCrossSiteSessionMutation(request)) {
+			response.writeHead(403, { "Content-Type": "application/json" });
+			response.end(JSON.stringify({ error: "Invalid origin" }));
+			return;
+		}
 		void handle(request, response, parse(request.url ?? "/", true));
 	});
 
@@ -105,22 +121,30 @@ async function main() {
 				return;
 			}
 			wss.handleUpgrade(request, socket, head, (ws) => runtime.realtime.attach(user.id, ws));
+		}).catch((error) => {
+			console.error("Realtime upgrade failed", error);
+			socket.write("HTTP/1.1 503 Service Unavailable\r\n\r\n");
+			socket.destroy();
 		});
 	});
 
 	server.listen(port, host, () => {
 		console.log(`Dispatch listening on http://${host}:${port} (data in ${runtime.dataDir})`);
+		// After listening, not before: on a large mailbox the scan takes a while and
+		// must not keep the site (and the healthcheck) down on every restart.
+		replayUnprocessedInbound(env).catch((error) => console.warn("Inbound replay failed", error));
 	});
+	const mailServers: { close(callback?: () => void): void }[] = [];
 
 	const smtpPort = Number(process.env.SMTP_INBOUND_PORT ?? 25);
 	if (smtpPort > 0) {
-		startSmtpListener(env, runtime.mailer, {
+		mailServers.push(startSmtpListener(env, runtime.mailer, {
 			port: smtpPort,
 			host: process.env.SMTP_INBOUND_HOST,
 			maxSize: Number(process.env.SMTP_MAX_SIZE ?? 36 * 1024 * 1024),
 			hostname: normalizeMailHostname(process.env.MAIL_HOSTNAME ?? process.env.APP_URL ?? "mail.example.com") || "mail.example.com",
 			tls: process.env.SMTP_TLS_KEY && process.env.SMTP_TLS_CERT ? { keyPath: process.env.SMTP_TLS_KEY, certPath: process.env.SMTP_TLS_CERT } : null,
-		});
+		}));
 	}
 
 	const mailHostname =
@@ -134,27 +158,33 @@ async function main() {
 	const submissionPort = Number(process.env.SMTP_SUBMISSION_PORT ?? 587);
 	if (submissionPort > 0) {
 		const { startSmtpSubmissionServer } = await import("./runtime/smtp-submission");
-		startSmtpSubmissionServer(env, {
+		mailServers.push(startSmtpSubmissionServer(env, {
 			port: submissionPort,
 			hostname: mailHostname,
 			tls,
-		});
+		}));
+		if (!tls && process.env.SMTP_SUBMISSION_ALLOW_INSECURE_AUTH !== "true") {
+			console.warn(
+				`SMTP submission on port ${submissionPort} has no TLS certificate, so sign-in is refused there. Set SMTP_TLS_KEY/SMTP_TLS_CERT, ` +
+				"or SMTP_SUBMISSION_ALLOW_INSECURE_AUTH=true when TLS is terminated in front.",
+			);
+		}
 	}
 	const submissionTlsPort = Number(process.env.SMTP_SUBMISSION_TLS_PORT ?? 0);
 	if (submissionTlsPort > 0 && tls) {
 		const { startSmtpSubmissionServer } = await import("./runtime/smtp-submission");
-		startSmtpSubmissionServer(env, {
+		mailServers.push(startSmtpSubmissionServer(env, {
 			port: submissionTlsPort,
 			hostname: mailHostname,
 			secure: true,
 			tls,
-		});
+		}));
 	}
 
 	const imapPort = Number(process.env.IMAP_PORT ?? 143);
 	if (imapPort > 0) {
 		const { startImapServer } = await import("./runtime/imap/server");
-		startImapServer(env, { port: imapPort, hostname: mailHostname, tls });
+		mailServers.push(startImapServer(env, { port: imapPort, hostname: mailHostname, tls }));
 		if (process.env.IMAP_ALLOW_INSECURE_AUTH !== "true") {
 			console.log(
 				`IMAP on port ${imapPort} is plain TCP, so sign-in is refused there. Clients should use IMAPS ` +
@@ -165,18 +195,33 @@ async function main() {
 	const imapsPort = Number(process.env.IMAPS_PORT ?? 0);
 	if (imapsPort > 0 && tls) {
 		const { startImapServer } = await import("./runtime/imap/server");
-		startImapServer(env, { port: imapsPort, hostname: mailHostname, secure: true, tls });
+		mailServers.push(startImapServer(env, { port: imapsPort, hostname: mailHostname, secure: true, tls }));
 	}
 
 	const stopScheduler = startScheduler(env);
 
+	let shuttingDown = false;
 	const shutdown = () => {
+		if (shuttingDown) return;
+		shuttingDown = true;
 		stopScheduler();
+		// Stop taking new mail and connections first; delayed queue work is
+		// recovered from the database on the next start (outbound-recovery.ts,
+		// inbound-replay.ts).
+		for (const mailServer of mailServers) {
+			try {
+				mailServer.close();
+			} catch (error) {
+				console.warn("Closing a mail listener failed", error);
+			}
+		}
+		for (const client of wss.clients) client.terminate();
 		runtime.inboundQueue.stop();
 		runtime.outboundQueue.stop();
 		runtime.agentQueue.stop();
+		server.closeIdleConnections?.();
 		server.close(() => process.exit(0));
-		setTimeout(() => process.exit(0), 5000).unref();
+		setTimeout(() => process.exit(0), 10_000).unref();
 	};
 	process.on("SIGTERM", shutdown);
 	process.on("SIGINT", shutdown);

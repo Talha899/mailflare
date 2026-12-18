@@ -14,6 +14,56 @@ type CloudflareSocketConnect = (
 	options: { secureTransport: "on" | "off"; allowHalfOpen: boolean },
 ) => Socket;
 
+type SocketConnect = (
+	address: { hostname: string; port: number },
+	options: { secureTransport: "on" | "off"; allowHalfOpen: boolean },
+) => Promise<Socket>;
+
+const NODE_SOCKET_TIMEOUT_MS = 60_000;
+
+/**
+ * Node (Docker) has no cloudflare:sockets; a net/tls socket exposed as web
+ * streams gives ImapConnection the same readable/writable pair. The host is
+ * resolved first and every address must be public, so an import cannot reach
+ * services on the container network (postfix, mongo, the app itself), and the
+ * socket connects to the checked address so DNS cannot be swapped in between.
+ */
+async function connectNodeSocket(
+	address: { hostname: string; port: number },
+	options: { secureTransport: "on" | "off" },
+): Promise<Socket> {
+	const [{ lookup }, net, tls, { Readable, Writable }, { isPrivateAddress }] = await Promise.all([
+		import("node:dns/promises"),
+		import("node:net"),
+		import("node:tls"),
+		import("node:stream"),
+		import("@/lib/http/public-url"),
+	]);
+	const resolved = net.isIP(address.hostname)
+		? [{ address: address.hostname }]
+		: await lookup(address.hostname, { all: true });
+	if (!resolved.length || resolved.some((entry) => isPrivateAddress(entry.address))) {
+		throw new Error("IMAP host must be a public address");
+	}
+	const target = resolved[0].address;
+	const raw = options.secureTransport === "on"
+		? tls.connect({ host: target, port: address.port, servername: net.isIP(address.hostname) ? undefined : address.hostname })
+		: net.connect({ host: target, port: address.port });
+	raw.setTimeout(NODE_SOCKET_TIMEOUT_MS, () => raw.destroy(new Error("IMAP connection timed out")));
+	return {
+		readable: Readable.toWeb(raw),
+		writable: Writable.toWeb(raw),
+	} as unknown as Socket;
+}
+
+async function getSocketConnect(): Promise<SocketConnect> {
+	if (typeof process !== "undefined" && process.versions?.node && process.env.MAILFLARE_RUNTIME === "node") {
+		return (address, options) => connectNodeSocket(address, options);
+	}
+	const connect = await getCloudflareSocketConnect();
+	return async (address, options) => connect(address, options);
+}
+
 async function getCloudflareSocketConnect(): Promise<CloudflareSocketConnect> {
 	try {
 		const moduleName = "cloudflare:sockets";
@@ -141,8 +191,8 @@ function findCrlf(buffer: Uint8Array): number {
 
 export async function fetchImapMessages(input: ImapImportInput): Promise<ImportMessageInput[]> {
 	assertSafeImapHost(input.host);
-	const connect = await getCloudflareSocketConnect();
-	const socket = connect(
+	const connect = await getSocketConnect();
+	const socket = await connect(
 		{ hostname: input.host, port: input.port },
 		{ secureTransport: input.secure ? "on" : "off", allowHalfOpen: false },
 	);
@@ -169,8 +219,8 @@ export async function fetchImapMessages(input: ImapImportInput): Promise<ImportM
 
 export async function listImapFolders(input: Omit<ImapImportInput, "folder" | "limit">): Promise<string[]> {
 	assertSafeImapHost(input.host);
-	const connect = await getCloudflareSocketConnect();
-	const socket = connect(
+	const connect = await getSocketConnect();
+	const socket = await connect(
 		{ hostname: input.host, port: input.port },
 		{ secureTransport: input.secure ? "on" : "off", allowHalfOpen: false },
 	);

@@ -41,6 +41,9 @@ export function useMessages(
 					setLimit(data.limit ?? filters?.limit ?? 25);
 					setOffset(data.offset ?? filters?.offset ?? 0);
 				}
+			} catch (error) {
+				// Keep what is on screen; the next refresh (realtime event or focus) retries.
+				console.warn("Message list failed to load", error);
 			} finally {
 				if (!cancelled && currentRequest === requestNumber) setIsLoading(false);
 			}

@@ -7,6 +7,8 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import { Label } from "@/components/ui/label";
+import { ProxyLoginButton } from "@/components/admin/proxy-login-button";
+import { useConfirm } from "@/components/ui/confirm-dialog";
 import type { ManagedAccount, ManagedDomain, ManagedMailbox } from "../types";
 import {
   addManagedMailbox,
@@ -18,6 +20,7 @@ import {
 
 export default function AccountMailboxesPage() {
   const { id } = useParams<{ id: string }>();
+  const confirm = useConfirm();
   const [account, setAccount] = useState<ManagedAccount | null>(null);
   const [mailboxes, setMailboxes] = useState<ManagedMailbox[]>([]);
   const [domains, setDomains] = useState<ManagedDomain[]>([]);
@@ -65,6 +68,15 @@ export default function AccountMailboxesPage() {
   }
 
   async function removeMailbox(mailboxId: string) {
+    const target = mailboxes.find((mailbox) => mailbox.id === mailboxId);
+    const address = target ? `${target.localPart}@${target.hostname}` : "this mailbox";
+    const confirmed = await confirm({
+      title: `Delete ${address}?`,
+      description: "Its mail, folders and aliases are removed and new mail to this address will no longer be delivered. This cannot be undone.",
+      confirmLabel: "Delete mailbox",
+      confirmText: target ? address : undefined,
+    });
+    if (!confirmed) return;
     setMessage(null);
     try {
       await removeManagedMailbox(mailboxId);
@@ -100,15 +112,23 @@ export default function AccountMailboxesPage() {
                   {mailbox.localPart}@{mailbox.hostname}
                 </span>
               </span>
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon"
-                onClick={() => void removeMailbox(mailbox.id)}
-                aria-label="Remove inbox"
-              >
-                <Trash2 className="h-4 w-4 text-[var(--destructive)]" />
-              </Button>
+              <span className="flex shrink-0 items-center gap-1">
+                <ProxyLoginButton
+                  mailboxId={mailbox.id}
+                  address={`${mailbox.localPart}@${mailbox.hostname}`}
+                  compact
+                  variant="ghost"
+                />
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon"
+                  onClick={() => void removeMailbox(mailbox.id)}
+                  aria-label="Remove inbox"
+                >
+                  <Trash2 className="h-4 w-4 text-[var(--destructive)]" />
+                </Button>
+              </span>
             </div>
           ))}
           {account && mailboxes.length === 0 && (

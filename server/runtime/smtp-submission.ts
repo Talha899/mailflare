@@ -58,7 +58,14 @@ export function startSmtpSubmissionServer(
 			: {}),
 		size: Number(process.env.SMTP_MAX_SIZE ?? 36 * 1024 * 1024),
 		banner: "Dispatch submission",
-		onAuth(auth: SMTPServerAuthentication, _session, callback) {
+		onAuth(auth: SMTPServerAuthentication, session, callback) {
+			// smtp-server only demands STARTTLS before AUTH when it can offer STARTTLS, so
+			// without a certificate it would take mailbox passwords in cleartext. Refuse,
+			// like the IMAP server, unless TLS is terminated in front of this port.
+			if (!session.secure && process.env.SMTP_SUBMISSION_ALLOW_INSECURE_AUTH !== "true") {
+				callback(Object.assign(new Error("Sign-in requires TLS (use STARTTLS or the implicit-TLS port)"), { responseCode: 538 }));
+				return;
+			}
 			const username = (auth.username ?? "").trim().toLowerCase();
 			const password = auth.password ?? "";
 			const rateKey = username || "unknown";
@@ -73,6 +80,9 @@ export function startSmtpSubmissionServer(
 					return;
 				}
 				callback(null, { user: mailbox.address });
+			}).catch((error) => {
+				console.error("SMTP submission sign-in failed", error);
+				callback(Object.assign(new Error("Temporary failure, try again later"), { responseCode: 454 }));
 			});
 		},
 		onConnect(session, callback) {
@@ -97,11 +107,18 @@ export function startSmtpSubmissionServer(
 					return;
 				}
 				callback();
+			}).catch((error) => {
+				console.error("SMTP submission sender check failed", error);
+				callback(Object.assign(new Error("Temporary failure, try again later"), { responseCode: 451 }));
 			});
 		},
 		onData(stream, session: AuthSession, callback) {
 			const chunks: Buffer[] = [];
-			stream.on("data", (chunk: Buffer) => chunks.push(chunk));
+			// smtp-server only flags an oversized message and keeps streaming it; stop
+			// buffering at the limit so a huge DATA cannot exhaust memory before the 552.
+			stream.on("data", (chunk: Buffer) => {
+				if (!stream.sizeExceeded) chunks.push(chunk);
+			});
 			stream.on("end", () => {
 				void (async () => {
 					try {

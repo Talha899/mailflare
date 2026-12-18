@@ -1,3 +1,4 @@
+import { getApiErrorMessage } from "@/lib/http/api-error-utils";
 import type { MailboxOption } from "@/components/mailbox-provider";
 import { clearMailboxesCache } from "@/components/mailbox-provider-utils";
 import { authFetch } from "@/lib/auth/client";
@@ -129,7 +130,7 @@ export async function createJmapApiKey(name: string): Promise<string> {
 		body: JSON.stringify({ name, scopes: ["jmap"] }),
 	});
 	const data = (await res.json()) as { key?: string; error?: unknown };
-	if (!res.ok || !data.key) throw new Error(typeof data.error === "string" ? data.error : "Could not create a key");
+	if (!res.ok || !data.key) throw new Error(getApiErrorMessage(data.error, "Could not create a key"));
 	window.dispatchEvent(new Event("mailflare:api-keys-changed"));
 	return data.key;
 }

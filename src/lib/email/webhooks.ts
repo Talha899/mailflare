@@ -1,7 +1,7 @@
 import { eq } from "drizzle-orm";
 import { getDb } from "@/db";
 import type { AppDatabase } from "@/db";
-import { webhookDeliveries, webhooks } from "@/db/schema";
+import { users, webhookDeliveries, webhooks } from "@/db/schema";
 import { newId } from "@/lib/ids";
 import { assertPublicUrl } from "@/lib/http/public-url-server";
 
@@ -48,7 +48,24 @@ export async function dispatchWebhooks(
 	payload: Record<string, unknown>,
 ): Promise<void> {
 	const db = getDb(env);
-	const hooks = await db.select().from(webhooks).where(eq(webhooks.userId, userId));
+	// Webhooks are an organization setting (only the primary admin creates them),
+	// so they fire for every mailbox in the organization, not only for mailboxes
+	// the webhook's creator owns. Each mailbox created in the admin wizard gets its
+	// own user, so matching on webhooks.user_id alone meant most mail never fired.
+	const [owner] = await db.select({ organizationId: users.organizationId }).from(users).where(eq(users.id, userId)).limit(1);
+	if (!owner) return;
+	// Only the primary admin's hooks (the ones the Webhooks page shows and manages)
+	// are organization-wide. A hook anyone else owns, possible on older installs,
+	// still sees only that user's own mail.
+	const hooks = (
+		await db
+			.select({ hook: webhooks, ownerRole: users.role, ownerIsPrimary: users.isPrimaryAdmin })
+			.from(webhooks)
+			.innerJoin(users, eq(webhooks.userId, users.id))
+			.where(eq(users.organizationId, owner.organizationId))
+	)
+		.filter((row) => (row.ownerRole === "admin" && row.ownerIsPrimary) || row.hook.userId === userId)
+		.map((row) => row.hook);
 
 	for (const hook of hooks) {
 		if (!hook.enabled) continue;
@@ -163,6 +180,16 @@ export async function processWebhookRetry(
 	env: CloudflareEnv,
 	message: WebhookRetryMessage,
 ): Promise<void> {
+	const db = getDb(env);
+	const [row] = await db
+		.select({ status: webhookDeliveries.status, enabled: webhooks.enabled })
+		.from(webhookDeliveries)
+		.innerJoin(webhooks, eq(webhookDeliveries.webhookId, webhooks.id))
+		.where(eq(webhookDeliveries.id, message.deliveryId))
+		.limit(1);
+	// A queued retry is stale once the delivery succeeded or gave up (e.g. after a
+	// manual retry) or the webhook was disabled; sending it would duplicate the event.
+	if (!row || !row.enabled || row.status === "delivered" || row.status === "exhausted") return;
 	await runDelivery(env, message.deliveryId);
 }
 

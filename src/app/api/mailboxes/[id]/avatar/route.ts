@@ -5,12 +5,13 @@ import { domains, mailboxes, users } from "@/db/schema";
 import { requireUser } from "@/lib/auth/cookies";
 import { getEnv } from "@/lib/cloudflare";
 import { getAvatarImageResponse, getOptimizedAvatarFiles, storeAvatarImages } from "@/lib/avatar-images";
-import { getMailboxAccessLevel } from "@/lib/mailboxes/access";
+import { canAdministerOrganizationMailboxes, getMailboxAccessLevel, getOrganizationMailbox } from "@/lib/mailboxes/access";
 import { avatarKeyFor } from "@/app/api/profile/avatar/utils";
 import { tracksAccountIdentity } from "@/lib/profile/identity-utils";
 import { syncPersonalIdentity } from "@/lib/profile/sync";
 import type { MailboxAvatarRouteParams } from "./types";
 import { mailboxAvatarKeyFor } from "./utils";
+import { isOwnedByOtherAdmin } from "@/lib/mailboxes/owner-guard";
 
 export async function GET(request: Request, { params }: MailboxAvatarRouteParams) {
 	const { id } = await params;
@@ -18,7 +19,11 @@ export async function GET(request: Request, { params }: MailboxAvatarRouteParams
 	const user = await requireUser(env, request);
 	const db = getDb(env);
 	const access = await getMailboxAccessLevel(db, user, id);
-	if (!access?.canRead) return new Response("Not found", { status: 404 });
+	// The admin console shows every mailbox in the organization, as GET /api/mailboxes/[id] does.
+	const orgMailbox = !access?.canRead && canAdministerOrganizationMailboxes(user)
+		? await getOrganizationMailbox(db, user.organizationId, id)
+		: null;
+	if (!access?.canRead && !orgMailbox) return new Response("Not found", { status: 404 });
 
 	const [mailbox] = await db
 		.select({
@@ -48,8 +53,14 @@ export async function POST(request: Request, { params }: MailboxAvatarRouteParam
 	const user = await requireUser(env, request);
 	const db = getDb(env);
 	const access = await getMailboxAccessLevel(db, user, id);
-	if (!access?.canManage) {
+	const orgMailbox = !access?.canManage && canAdministerOrganizationMailboxes(user)
+		? await getOrganizationMailbox(db, user.organizationId, id)
+		: null;
+	if (!access?.canManage && !orgMailbox) {
 		return NextResponse.json({ error: "Mailbox not found" }, { status: 404 });
+	}
+	if (!access?.canManage && orgMailbox && (await isOwnedByOtherAdmin(db, user, orgMailbox.userId))) {
+		return NextResponse.json({ error: "Only the primary admin can change another admin's mailbox" }, { status: 403 });
 	}
 
 	let form: FormData;

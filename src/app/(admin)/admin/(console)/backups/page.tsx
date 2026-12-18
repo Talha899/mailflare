@@ -100,7 +100,8 @@ export default function BackupsPage() {
   const download = useMutation({ mutationFn: downloadBackup });
   const restore = useMutation({
     mutationFn: restoreBackup,
-    onSuccess: () => window.location.assign("/login"),
+    // Restore signs everyone out; the admin console has its own sign-in.
+    onSuccess: () => window.location.assign("/admin/login"),
   });
   const error =
     backups.error ||
@@ -458,7 +459,14 @@ export default function BackupsPage() {
                   backup.status === "queued" ||
                   backup.status === "running"
                 }
-                onClick={() => deleteBackup.mutate(backup.id)}
+                onClick={async () => {
+                  const confirmed = await confirm({
+                    title: "Delete this backup?",
+                    description: "The backup file is removed from storage and cannot be restored afterwards.",
+                    confirmLabel: "Delete backup",
+                  });
+                  if (confirmed) deleteBackup.mutate(backup.id);
+                }}
               >
                 <Trash2 className="h-4 w-4 text-[var(--destructive)]" />
               </Button>

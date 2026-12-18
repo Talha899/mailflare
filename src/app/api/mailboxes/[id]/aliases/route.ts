@@ -8,6 +8,7 @@ import { newId } from "@/lib/ids";
 import { getMailboxAccessLevel, canAdministerOrganizationMailboxes, getOrganizationMailbox } from "@/lib/mailboxes/access";
 import { createMailboxAliasSchema } from "@/lib/validators";
 import type { MailboxRouteParams } from "../types";
+import { getAddressConflict } from "@/lib/mailboxes/address-conflict";
 
 async function getManagedMailbox(
 	db: ReturnType<typeof getDb>,
@@ -105,22 +106,8 @@ export async function POST(request: Request, { params }: MailboxRouteParams) {
 	if (!domain) return NextResponse.json({ error: "Domain not found" }, { status: 404 });
 
 	const { localPart } = parsed.data;
-	const [existingMailbox] = await db
-		.select({ id: mailboxes.id })
-		.from(mailboxes)
-		.where(and(eq(mailboxes.domainId, domain.id), eq(mailboxes.localPart, localPart)))
-		.limit(1);
-	if (existingMailbox) {
-		return NextResponse.json({ error: "A mailbox already uses this address" }, { status: 409 });
-	}
-	const [existingAlias] = await db
-		.select({ id: mailboxAliases.id })
-		.from(mailboxAliases)
-		.where(and(eq(mailboxAliases.domainId, domain.id), eq(mailboxAliases.localPart, localPart)))
-		.limit(1);
-	if (existingAlias) {
-		return NextResponse.json({ error: "An alias already uses this address" }, { status: 409 });
-	}
+	const conflict = await getAddressConflict(db, domain.id, localPart);
+	if (conflict) return NextResponse.json({ error: conflict }, { status: 409 });
 
 	const aliasId = newId("als");
 	const inserted = await db

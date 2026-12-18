@@ -33,6 +33,7 @@ import {
 import MailboxAvatarForm from "./MailboxAvatarForm";
 import MailboxForwardingForm from "./MailboxForwardingForm";
 import { useConfirm } from "@/components/ui/confirm-dialog";
+import { ProxyLoginButton } from "@/components/admin/proxy-login-button";
 
 export default function MailboxSettingsPage() {
   const confirm = useConfirm();
@@ -166,6 +167,7 @@ export default function MailboxSettingsPage() {
           )}
         </div>
         <div className="flex shrink-0 items-center gap-2">
+          {address && <ProxyLoginButton mailboxId={mailboxId} address={address} />}
           {mailbox.data?.type === "shared" && (
             <Badge variant="secondary">Shared</Badge>
           )}

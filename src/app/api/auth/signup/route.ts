@@ -12,6 +12,7 @@ import { RequestBodyTooLargeError } from "@/lib/http/errors";
 import { createOrganization, isSaasMode } from "@/lib/organizations/service";
 import { organizationsCollection, orgSettingsCollection } from "@/lib/organizations/mongo-collections";
 import { ensureBookingUsername } from "@/lib/booking/username";
+import { allowLoginAttempt } from "@/lib/auth/rate-limit";
 
 export async function POST(request: Request) {
 	const env = getEnv();
@@ -20,6 +21,14 @@ export async function POST(request: Request) {
 	}
 	if (!env.MONGO) {
 		return NextResponse.json({ error: "MongoDB is required for multi-organization signup" }, { status: 503 });
+	}
+	// Public and unauthenticated, and each attempt hashes a password and creates an
+	// organization: throttle it like a login so it cannot be scripted.
+	if (!(await allowLoginAttempt(env, request))) {
+		return NextResponse.json(
+			{ error: "Too many attempts. Try again shortly." },
+			{ status: 429, headers: { "Retry-After": "60" } },
+		);
 	}
 
 	let body: unknown;
@@ -77,8 +86,9 @@ export async function POST(request: Request) {
 		} catch {
 			// user may not have been inserted
 		}
-		const message = error instanceof Error ? error.message : "Signup failed";
-		return NextResponse.json({ error: message }, { status: 500 });
+		// Log the cause; the response must not carry database or MongoDB error text.
+		console.error("Organization signup failed", error);
+		return NextResponse.json({ error: "Signup failed. Try again later." }, { status: 500 });
 	}
 
 	// The new organization's owner signed up through the admin portal.

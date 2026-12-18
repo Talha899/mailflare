@@ -60,6 +60,11 @@ class SqlitePreparedStatement {
 	}
 
 	async run<T = Row>() {
+		return this.runSync<T>();
+	}
+
+	/** The synchronous body of run(); batch() needs it to stay inside one transaction. */
+	runSync<T = Row>() {
 		if (this.isRead()) {
 			const results = this.statement().raw(false).all(...this.params) as T[];
 			return { results, success: true as const, meta: meta() };
@@ -102,18 +107,15 @@ export class SqliteDatabase {
 		return new SqlitePreparedStatement(this.db as Database.Database & { __statements?: Map<string, Database.Statement> }, sql);
 	}
 
-	/** Run statements atomically, like D1's batch. */
+	/**
+	 * Run statements atomically, like D1's batch. Synchronously, inside one
+	 * better-sqlite3 transaction: awaiting between statements let other requests
+	 * run their queries inside this transaction on the shared connection (rolled
+	 * back with it on failure), and a second batch failed with "cannot start a
+	 * transaction within a transaction".
+	 */
 	async batch<T = Row>(statements: SqlitePreparedStatement[]) {
-		const results: Awaited<ReturnType<SqlitePreparedStatement["all"]>>[] = [];
-		this.db.exec("BEGIN");
-		try {
-			for (const statement of statements) results.push(await statement.all<T>());
-			this.db.exec("COMMIT");
-		} catch (error) {
-			this.db.exec("ROLLBACK");
-			throw error;
-		}
-		return results;
+		return this.db.transaction(() => statements.map((statement) => statement.runSync<T>()))();
 	}
 
 	async exec(sql: string) {

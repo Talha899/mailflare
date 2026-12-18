@@ -3,7 +3,8 @@ import { eq } from "drizzle-orm";
 import { getEnv } from "@/lib/cloudflare";
 import { getDb } from "@/db";
 import { users } from "@/db/schema";
-import { createSession, SESSION_COOKIE } from "@/lib/auth/session";
+import { cookies } from "next/headers";
+import { createSession, deleteSession, SESSION_COOKIE } from "@/lib/auth/session";
 import { mfaVerifySchema } from "@/lib/validators";
 import { allowLoginAttempt } from "@/lib/auth/rate-limit";
 import { readJsonBody } from "@/lib/http/request";
@@ -11,6 +12,7 @@ import { RequestBodyTooLargeError } from "@/lib/http/errors";
 import { recordAuthActivity } from "@/lib/auth/activity";
 import { consumeLoginChallenge, getLoginChallenge, recordFailedLoginChallenge } from "@/lib/auth/login-challenge";
 import { verifySecondFactor } from "@/lib/auth/mfa";
+import { ADMIN_RETURN_COOKIE, authCookieOptions } from "@/lib/auth/proxy-session-utils";
 
 /** Second step of a login: trade a challenge plus a TOTP or recovery code for a session. */
 export async function POST(request: Request) {
@@ -65,5 +67,11 @@ export async function POST(request: Request) {
 		path: "/",
 		maxAge: 60 * 60 * 24 * 30,
 	});
+	// A fresh sign-in replaces any proxy session; end the admin session it had set aside.
+	const adminReturnToken = (await cookies()).get(ADMIN_RETURN_COOKIE)?.value;
+	if (adminReturnToken) {
+		await deleteSession(env, adminReturnToken);
+		response.cookies.set(ADMIN_RETURN_COOKIE, "", authCookieOptions(0));
+	}
 	return response;
 }

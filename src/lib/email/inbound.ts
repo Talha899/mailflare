@@ -30,6 +30,8 @@ export type InboundQueueMessage = {
 	to: string;
 	rawR2Key: string;
 	headers?: Record<string, string>;
+	/** A forward rule matched but the forward itself failed: store the message instead of dropping it. */
+	forwardFailed?: boolean;
 };
 
 export async function processInboundMessage(
@@ -51,9 +53,9 @@ export async function processInboundMessage(
 		return;
 	}
 
-	// A forward decision only reaches the queue when the rule keeps a copy; without a
-	// destination mailbox there is nothing to store.
-	if (decision.action === "forward" && !decision.keepCopy) {
+	// A forward decision only reaches the queue when the rule keeps a copy, or when
+	// the forward failed and the rule names a mailbox to keep the message in instead.
+	if (decision.action === "forward" && !decision.keepCopy && !(payload.forwardFailed && decision.mailbox)) {
 		console.info(`Forward ${payload.to} -> ${decision.forwardTo}`);
 		return;
 	}

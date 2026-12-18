@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -113,9 +113,14 @@ test("migration adds the user column off by default and the journal lists it", (
 		journal.entries.some((item) => item.tag === "0052_add_mailbox_password_hash"),
 		"journal is missing 0052_add_mailbox_password_hash",
 	);
+	// The file name is what d1_migrations records as applied, so it can never be
+	// renamed; the journal tag must keep matching it (the Node migrator orders by tag).
 	assert.ok(
-		journal.entries.some((item) => item.tag === "0053_rename_mailflare_branding_to_Dispatch"),
-		"journal is missing 0053_rename_mailflare_branding_to_Dispatch",
+		journal.entries.some((item) => item.tag === "0053_rename_mailflare_branding_to_postora"),
+		"journal is missing 0053_rename_mailflare_branding_to_postora",
 	);
-	assert.equal(journal.entries.at(-1).tag, "0054_add_session_scope");
+	const files = new Set(readdirSync(join(root, "drizzle/migrations")).filter((name) => name.endsWith(".sql")));
+	const orphanTags = journal.entries.map((item) => item.tag).filter((tag) => !files.has(`${tag}.sql`));
+	assert.deepEqual(orphanTags, [], "every journal tag must name an existing migration file");
+	assert.deepEqual(journal.entries.map((item) => item.idx), journal.entries.map((_, index) => index), "journal idx values must be sequential");
 });

@@ -1,6 +1,6 @@
-import { createReadStream } from "node:fs";
+import { createReadStream, type Dirent } from "node:fs";
 import { mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
-import { dirname, join, resolve, sep } from "node:path";
+import { dirname, join, relative, resolve, sep } from "node:path";
 import { Readable } from "node:stream";
 
 /**
@@ -159,34 +159,38 @@ export class FileBucket {
 	}
 
 	async list(options?: { prefix?: string; cursor?: string; limit?: number }) {
-		let entries: string[] = [];
+		const prefix = options?.prefix ?? "";
+		// Walk only the directory the prefix names (e.g. "inbound/"), collect names,
+		// and stat/read metadata for the requested page alone. Walking and stat-ing
+		// the whole bucket for every page made listing quadratic in object count.
+		const slash = prefix.lastIndexOf("/");
+		const base = slash >= 0 ? prefix.slice(0, slash + 1) : "";
+		let dirents: Dirent[] = [];
 		try {
-			entries = await readdir(this.root, { recursive: true });
+			dirents = await readdir(join(this.root, base), { recursive: true, withFileTypes: true });
 		} catch (error) {
-			if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+			if ((error as NodeJS.ErrnoException).code === "ENOENT" || (error as NodeJS.ErrnoException).code === "ENOTDIR") {
 				return { objects: [], truncated: false, delimitedPrefixes: [] as string[] };
 			}
 			throw error;
 		}
-		const prefix = options?.prefix ?? "";
-		const objects: Array<{
-			key: string;
-			version: string;
-			size: number;
-			etag: string;
-			httpEtag: string;
-			uploaded: Date;
-			httpMetadata?: StoredMeta["httpMetadata"];
-			customMetadata?: Record<string, string>;
-			checksums: Record<string, never>;
-			writeHttpMetadata: () => void;
-		}> = [];
-		for (const rel of entries) {
-			const key = rel.replaceAll("\\", "/");
-			if (key.endsWith(".meta.json")) continue;
-			if (prefix && !key.startsWith(prefix)) continue;
-			const info = await stat(join(this.root, rel));
-			if (!info.isFile()) continue;
+		const keys = dirents
+			.filter((entry) => entry.isFile() && !entry.name.endsWith(".meta.json"))
+			.map((entry) => relative(this.root, join(entry.parentPath, entry.name)).replaceAll("\\", "/"))
+			.filter((key) => !prefix || key.startsWith(prefix))
+			.sort();
+
+		const limit = options?.limit ?? 1000;
+		const start = options?.cursor ? Number(options.cursor) || 0 : 0;
+		const page = keys.slice(start, start + limit);
+		const objects = [];
+		for (const key of page) {
+			let info;
+			try {
+				info = await stat(join(this.root, key));
+			} catch {
+				continue; // removed while listing
+			}
 			const meta = await this.readMeta(key);
 			const etag = meta?.etag ?? String(info.mtimeMs);
 			objects.push({
@@ -198,18 +202,15 @@ export class FileBucket {
 				uploaded: new Date(meta?.uploaded ?? info.mtime.toISOString()),
 				httpMetadata: meta?.httpMetadata,
 				customMetadata: meta?.customMetadata,
-				checksums: {},
+				checksums: {} as Record<string, never>,
 				writeHttpMetadata() {},
 			});
 		}
-		const limit = options?.limit ?? 1000;
-		const start = options?.cursor ? Number(options.cursor) || 0 : 0;
-		const slice = objects.slice(start, start + limit);
 		const next = start + limit;
 		return {
-			objects: slice,
-			truncated: next < objects.length,
-			cursor: next < objects.length ? String(next) : undefined,
+			objects,
+			truncated: next < keys.length,
+			cursor: next < keys.length ? String(next) : undefined,
 			delimitedPrefixes: [] as string[],
 		};
 	}

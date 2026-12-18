@@ -25,4 +25,6 @@ export type SessionUser = {
 	sessionScope?: "account" | "admin" | "mailbox";
 	/** Set on webmail sessions: the only owned mailbox the session may open. */
 	sessionMailboxId?: string | null;
+	/** Set on a proxy-login session: the administrator who opened this mailbox. */
+	proxiedBy?: { id: string; name: string; email: string } | null;
 };

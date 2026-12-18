@@ -1,7 +1,7 @@
 import { and, eq, exists, gte, lt, sql } from "drizzle-orm";
 import type { SQL } from "drizzle-orm";
 import { messageAttachments, messages } from "@/db/schema";
-import { buildFtsMatch, parseSearchQuery } from "./query-utils";
+import { buildFtsQuery, parseSearchQuery } from "./query-utils";
 
 /**
  * Translate a search string into WHERE conditions on `messages`. Text goes to
@@ -12,9 +12,12 @@ export function buildSearchConditions(raw: string, timeZone = "UTC"): SQL[] {
 	const parsed = parseSearchQuery(raw, timeZone);
 	const conditions: SQL[] = [];
 
-	const match = buildFtsMatch(parsed);
+	const { match, exclude } = buildFtsQuery(parsed);
 	if (match) {
 		conditions.push(sql`${messages}.rowid IN (SELECT rowid FROM messages_fts WHERE messages_fts MATCH ${match})`);
+	}
+	if (exclude) {
+		conditions.push(sql`${messages}.rowid NOT IN (SELECT rowid FROM messages_fts WHERE messages_fts MATCH ${exclude})`);
 	}
 	if (parsed.hasAttachment) {
 		conditions.push(

@@ -79,10 +79,15 @@ export default function MessageDetailPage() {
         return;
       }
       setLoading(true);
-      const nextData = await fetchMessageDetail(messageId);
-      if (!cancelled) {
-        setData(nextData);
-        setLoading(false);
+      try {
+        const nextData = await fetchMessageDetail(messageId);
+        if (!cancelled) setData(nextData);
+      } catch (error) {
+        // A network failure ends the skeleton instead of leaving it spinning.
+        console.warn("Message failed to load", error);
+        if (!cancelled) setData(null);
+      } finally {
+        if (!cancelled) setLoading(false);
       }
     }
 

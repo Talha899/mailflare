@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { and, eq } from "drizzle-orm";
 import { getEnv } from "@/lib/cloudflare";
 import { getDb } from "@/db";
-import { domains, mailboxAliases, mailboxes, users } from "@/db/schema";
+import { domains, mailboxes, users } from "@/db/schema";
 import { requireUser } from "@/lib/auth/cookies";
 import { newId } from "@/lib/ids";
 import { getLicenseEntitlements } from "@/lib/licenses/service";
@@ -12,6 +12,7 @@ import { canAdministerOrganizationMailboxes, listOrganizationMailboxes } from "@
 import { ensureMailboxDomainRouting, getMailboxDomainAddresses } from "@/lib/mailboxes/domain-addresses";
 import { isSaasMode } from "@/lib/organizations/service";
 import { ensurePersonalMailbox } from "./utils";
+import { getAddressConflict } from "@/lib/mailboxes/address-conflict";
 
 export async function GET(request: Request) {
 	const env = getEnv();
@@ -81,22 +82,8 @@ export async function POST(request: Request) {
 	}
 
 	const localPart = parsed.data.localPart.toLowerCase();
-	const [existing] = await db
-		.select()
-		.from(mailboxes)
-		.where(and(eq(mailboxes.domainId, domain.id), eq(mailboxes.localPart, localPart)))
-		.limit(1);
-	if (existing) {
-		return NextResponse.json({ error: "Mailbox already exists" }, { status: 409 });
-	}
-	const [existingAlias] = await db
-		.select({ id: mailboxAliases.id })
-		.from(mailboxAliases)
-		.where(and(eq(mailboxAliases.domainId, domain.id), eq(mailboxAliases.localPart, localPart)))
-		.limit(1);
-	if (existingAlias) {
-		return NextResponse.json({ error: "An alias already uses this address" }, { status: 409 });
-	}
+	const conflict = await getAddressConflict(db, domain.id, localPart);
+	if (conflict) return NextResponse.json({ error: conflict }, { status: 409 });
 
 	const id = newId("mbx");
 	await db.insert(mailboxes).values({

@@ -19,6 +19,9 @@ export type CurrentUser = {
 	canManageDomains: boolean;
 	canManageUsers: boolean;
 	hasAvatar: boolean;
+	sessionScope?: "account" | "admin" | "mailbox";
+	/** Set when an administrator opened this mailbox with proxy login. */
+	proxiedBy?: { id: string; name: string; email: string; mailboxAddress: string | null } | null;
 };
 
 let cachedUser: CurrentUser | null = null;

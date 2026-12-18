@@ -57,6 +57,33 @@ test("private address ranges are recognised", () => {
 	assert.equal(publicUrl.isPrivateAddress("2606:4700::1111"), false);
 });
 
+test("IPv6 forms that embed a private IPv4 address are refused", () => {
+	// URL parsing rewrites [::ffff:127.0.0.1] to [::ffff:7f00:1]; both must be caught.
+	for (const url of [
+		"http://[::ffff:127.0.0.1]:8080/",
+		"http://[::ffff:7f00:1]/",
+		"http://[::ffff:a9fe:a9fe]/",
+		"http://[::7f00:1]/",
+		"http://[::ffff:10.0.0.5]/",
+		"http://[64:ff9b::a9fe:a9fe]/",
+		"http://[2002:7f00:1::]/",
+		"http://[0:0:0:0:0:0:0:1]/",
+		"http://[::ffff:0.0.0.0]/",
+		"http://[::ffff:0:1]/",
+		"http://[2001:0:4136:e378:8000:63bf:3fff:fdd2]/",
+	]) {
+		assert.ok(publicUrl.getPublicUrlProblem(url), `${url} should be refused`);
+	}
+	assert.equal(publicUrl.isPrivateAddress("::ffff:8.8.8.8"), false);
+	assert.equal(publicUrl.isPrivateAddress("0:0:0:0:0:0:0:1"), true);
+	assert.equal(publicUrl.isPrivateAddress("2606:4700::1111"), false);
+	assert.equal(publicUrl.isPrivateAddress("2001:4860:4860::8888"), false);
+	assert.equal(publicUrl.isPrivateAddress("2001:db8:85a3::8a2e:370:7334"), false);
+	assert.deepEqual(publicUrl.ipv6Groups("::ffff:1.2.3.4"), [0, 0, 0, 0, 0, 0xffff, 0x0102, 0x0304]);
+	assert.equal(publicUrl.ipv6Groups("1::2::3"), null);
+	assert.equal(publicUrl.ipv6Groups("example.com"), null);
+});
+
 function fakeRequest(headers, remoteAddress = "198.51.100.7") {
 	return { headers, socket: { remoteAddress } };
 }

@@ -1,5 +1,6 @@
 import { cookies } from "next/headers";
 import { SESSION_COOKIE, getUserFromSession } from "@/lib/auth/session";
+import { ensureOperatorOrganization } from "@/lib/auth/operator";
 
 function getBearerToken(request?: Request): string | undefined {
 	const authorization = request?.headers.get("Authorization");
@@ -9,6 +10,9 @@ function getBearerToken(request?: Request): string | undefined {
 }
 
 export async function getCurrentUser(env: CloudflareEnv, request?: Request) {
+	// Every isInstanceOwner check runs on a user from here; on Node SaaS it needs
+	// the operator organization, which is resolved once and then remembered.
+	await ensureOperatorOrganization(env);
 	const bearerToken = getBearerToken(request);
 	if (bearerToken) {
 		const user = await getUserFromSession(env, bearerToken);

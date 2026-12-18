@@ -48,6 +48,12 @@ export function startSmtpListener(
 						callback(Object.assign(new Error("No such recipient here"), { responseCode: 550 }));
 						return;
 					}
+					// Refuse a blocked recipient here, per recipient: at DATA one 550 would
+					// bounce the whole message, including recipients that accepted it.
+					if (decision.action === "reject") {
+						callback(Object.assign(new Error(decision.rejectReason ?? "Message rejected by routing rule"), { responseCode: 550 }));
+						return;
+					}
 					callback();
 				})
 				.catch((error) => {
@@ -57,7 +63,11 @@ export function startSmtpListener(
 		},
 		onData(stream, session: SMTPServerSession, callback) {
 			const chunks: Buffer[] = [];
-			stream.on("data", (chunk: Buffer) => chunks.push(chunk));
+			// smtp-server only flags an oversized message and keeps streaming it; stop
+			// buffering at the limit so a huge DATA cannot exhaust memory before the 552.
+			stream.on("data", (chunk: Buffer) => {
+				if (!stream.sizeExceeded) chunks.push(chunk);
+			});
 			stream.on("end", async () => {
 				if (stream.sizeExceeded) {
 					const error = Object.assign(new Error("Message exceeds size limit"), { responseCode: 552 });
@@ -79,14 +89,22 @@ export function startSmtpListener(
 				}
 				const from = session.envelope.mailFrom ? session.envelope.mailFrom.address : "";
 				const headers = parseHeaders(raw);
+				// Nothing on this path checks SPF/DKIM/DMARC, so any Authentication-Results
+				// header here was written by the sender. The spam engine trusts that header
+				// (it scores dmarc=pass as a strong ham signal), so it must not survive intake.
+				delete headers["authentication-results"];
+				delete headers["arc-authentication-results"];
 				let rejectReason: string | null = null;
+				let rejectTemporary = false;
+				let stored = 0;
 				for (const recipient of session.envelope.rcptTo) {
 					const result = await intakeIncomingMail(
 						env,
 						{ from, to: recipient.address, raw: toArrayBuffer(raw), headers },
 						{
-							reject: (reason) => {
+							reject: (reason, rejectOptions) => {
 								rejectReason = reason;
+								if (rejectOptions?.temporary) rejectTemporary = true;
 							},
 							forward: async (destination, extra, options) => {
 								// Send failures throw. A routing forward then temp-fails the sender so
@@ -108,9 +126,13 @@ export function startSmtpListener(
 						callback(Object.assign(new Error("Temporary failure, try again later"), { responseCode: 451 }));
 						return;
 					}
+					if (result.action !== "reject") stored += 1;
 				}
 				if (rejectReason) {
-					callback(Object.assign(new Error(rejectReason), { responseCode: 550 }));
+					// One DATA reply covers every recipient. A temporary failure becomes 451 only
+					// when nothing was stored; otherwise a retry would duplicate the stored copies.
+					const responseCode = rejectTemporary && stored === 0 ? 451 : 550;
+					callback(Object.assign(new Error(rejectReason), { responseCode }));
 					return;
 				}
 				callback();

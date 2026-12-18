@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { rejectProxySession } from "@/lib/auth/session-scope";
 import { and, eq, inArray } from "drizzle-orm";
 import { z } from "zod";
 import { getEnv } from "@/lib/cloudflare";
@@ -8,13 +9,14 @@ import { requireUser } from "@/lib/auth/cookies";
 import { generateApiKey, parseScopes, scopesToJson } from "@/lib/api-keys";
 import { API_KEY_SCOPES } from "@/lib/api/scopes";
 import { newId } from "@/lib/ids";
-import { getMailboxAccessLevel } from "@/lib/mailboxes/access";
+import { getMailboxAccessLevel, listAccessibleMailboxIds } from "@/lib/mailboxes/access";
 import { hasValidSessionMutationOrigin } from "@/lib/auth/origin";
 
 const createKeySchema = z.object({
 	name: z.string().trim().min(1).max(100),
 	scopes: z.array(z.enum([...API_KEY_SCOPES])).min(1),
-	mailboxIds: z.array(z.string().min(1)).max(30),
+	/** Omitted (e.g. Settings > App passwords): every mailbox this session can open, up to 30. */
+	mailboxIds: z.array(z.string().min(1)).max(30).optional(),
 });
 
 export async function GET(request: Request) {
@@ -42,6 +44,8 @@ export async function GET(request: Request) {
 export async function POST(request: Request) {
 	const env = getEnv();
 	const user = await requireUser(env, request);
+	const proxyRejection = rejectProxySession(user);
+	if (proxyRejection) return proxyRejection;
 	if (!hasValidSessionMutationOrigin(request)) return NextResponse.json({ error: "Invalid origin" }, { status: 403 });
 	const parsed = createKeySchema.safeParse(await request.json().catch(() => null));
 	if (!parsed.success) {
@@ -50,7 +54,7 @@ export async function POST(request: Request) {
 
 	const { fullKey, prefix, hash } = generateApiKey();
 	const db = getDb(env);
-	const mailboxIds = [...new Set(parsed.data.mailboxIds)];
+	const mailboxIds = [...new Set(parsed.data.mailboxIds ?? (await listAccessibleMailboxIds(db, user)).slice(0, 30))];
 	if (!mailboxIds.length && parsed.data.scopes.some((scope) => !scope.startsWith("calendar:"))) return NextResponse.json({ error: "Choose a mailbox for mail permissions" }, { status: 400 });
 	for (const mailboxId of mailboxIds) if (!(await getMailboxAccessLevel(db, user, mailboxId))?.canRead) return NextResponse.json({ error: "Mailbox not found" }, { status: 403 });
 	const id = newId("key");
@@ -71,6 +75,8 @@ export async function POST(request: Request) {
 export async function DELETE(request: Request) {
 	const env = getEnv();
 	const user = await requireUser(env, request);
+	const proxyRejection = rejectProxySession(user);
+	if (proxyRejection) return proxyRejection;
 	if (!hasValidSessionMutationOrigin(request)) return NextResponse.json({ error: "Invalid origin" }, { status: 403 });
 	const id = new URL(request.url).searchParams.get("id");
 	if (!id) return NextResponse.json({ error: "Key required" }, { status: 400 });

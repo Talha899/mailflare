@@ -131,7 +131,11 @@ export async function fetchMessageList(params: URLSearchParams, force = false): 
 
 	const requestGeneration = messageCacheGeneration;
 	const request = authFetch(`/api/messages?${key}`)
-		.then((res) => res.json())
+		.then(async (res) => {
+			// A failed load must not be cached (and shown) as an empty folder.
+			if (!res.ok) throw new Error(`Could not load messages (${res.status})`);
+			return res.json();
+		})
 		.then((data) => {
 			const response = data as MessageListResponse;
 			if (requestGeneration === messageCacheGeneration) {
