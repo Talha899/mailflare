@@ -183,7 +183,18 @@ export class FileBucket {
 		const limit = options?.limit ?? 1000;
 		const start = options?.cursor ? Number(options.cursor) || 0 : 0;
 		const page = keys.slice(start, start + limit);
-		const objects = [];
+		const objects: Array<{
+			key: string;
+			version: string;
+			size: number;
+			etag: string;
+			httpEtag: string;
+			uploaded: Date;
+			httpMetadata?: StoredMeta["httpMetadata"];
+			customMetadata?: Record<string, string>;
+			checksums: Record<string, never>;
+			writeHttpMetadata: () => void;
+		}> = [];
 		for (const key of page) {
 			let info;
 			try {
